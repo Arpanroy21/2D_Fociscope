@@ -1,0 +1,86 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fociscope2d"
+dynamic = ["version"]
+description = "Count foci in fluorescence images per nucleus and per cell compartment."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Arpan Roy" }]
+keywords = ["microscopy", "foci", "puncta", "image analysis", "segmentation", "DNA damage"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Image Processing",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "scikit-image>=0.25",
+    "pandas>=2.0",
+    "matplotlib>=3.7",
+    "tifffile>=2024.1.30",
+]
+
+[project.optional-dependencies]
+nd2 = ["nd2>=0.10"]
+lif = ["liffile>=2025.1.1"]
+czi = ["czifile>=2019.7.2", "imagecodecs>=2024.1.1"]
+formats = ["fociscope2d[nd2,lif,czi]"]
+cellpose = ["cellpose>=4.0"]
+gui = ["PySide6>=6.6"]
+dev = ["pytest>=8", "ruff>=0.6", "build>=1.2"]
+
+[project.scripts]
+fociscope2d = "fociscope2d.cli:main"
+
+[project.urls]
+Source = "https://github.com/Arpanroy21/2D_Fociscope"
+Issues = "https://github.com/Arpanroy21/2D_Fociscope/issues"
+Changelog = "https://github.com/Arpanroy21/2D_Fociscope/blob/main/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "src/fociscope2d/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fociscope2d"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/.github", "/docs/images/*.tif", "/.venv", "/results"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "NPY"]
+ignore = ["E741"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["fociscope2d"]
+known-local-folder = ["conftest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-m 'not slow and not cellpose'"
+markers = [
+    "slow: long noise sweeps (run with -m slow)",
+    "cellpose: needs the cellpose extra and model weights",
+]
+filterwarnings = [
+    "error::DeprecationWarning:fociscope2d.*",
+    "error::FutureWarning:fociscope2d.*",
+    "ignore:Setting the shape on a NumPy array:DeprecationWarning:skimage.*",
+]

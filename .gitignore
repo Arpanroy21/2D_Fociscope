@@ -1,0 +1,41 @@
+# Image data never goes in the repo
+*.tif
+*.tiff
+*.czi
+*.lif
+*.lof
+*.nd2
+*.ims
+*.npy
+*.npz
+results/
+Raw Data/
+fociscope2d_*/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Secrets
+.env
+*.pem
+.claude/settings.local.json
+
+
+# The two example images that ship with the repository
+!sample_data/*.ome.tif
