@@ -1,5 +1,7 @@
 """One file per channel: grouping by file name endings, reading, and batches."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import tifffile
@@ -43,7 +45,7 @@ def test_grouping_names_and_problems(tmp_path):
     sets, problems = group_channel_files(files, ["DAPI", "DsRed"])
     assert sorted(x.name for x in sets) == ["a", "img-1", "sub"]
     assert [t for t, _ in sets[0].files] == ["DAPI", "DsRed"]
-    why = {k.split("/")[-1]: v for k, v in problems.items()}
+    why = {Path(k).name: v for k, v in problems.items()}
     assert why["lonely"] == "no file ending in DsRed" and "does not end in" in why["notes.tif"]
 
 
