@@ -65,6 +65,9 @@ MAIN_FIELDS = {
 }
 SECTIONS = ("nucleus", "cells", "detection", "output", "performance")
 TOP_ADVANCED = ("series", "axes")
+HEADER = ("<span style='font-size: 20pt; font-weight: 600;'>2D_Fociscope</span><br>"
+          "Per-cell foci quantification in nucleus and cytoplasm from 2D fluorescence images.<br>"
+          "<span style='color: gray;'>&copy; 2026 Arpan Roy</span>")
 RED = "background-color: #f4c7c3;"
 
 
@@ -179,6 +182,7 @@ class MainWindow(QMainWindow):
 
         controls = QWidget()
         col = QVBoxLayout(controls)
+        col.addWidget(self._header())
         col.addWidget(self._files_box())
         col.addWidget(self._channels_box())
         col.addWidget(self._count_box())
@@ -187,7 +191,9 @@ class MainWindow(QMainWindow):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(controls)
-        scroll.setMinimumWidth(460)
+        # wide enough for the controls plus the up-and-down scrollbar of a short window
+        bar = scroll.verticalScrollBar().sizeHint().width()
+        scroll.setMinimumWidth(max(460, controls.minimumSizeHint().width() + bar + 4))
 
         left = QWidget()
         lcol = QVBoxLayout(left)
@@ -231,6 +237,12 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     # ------------------------------------------------------------------ sections
+    def _header(self) -> QLabel:
+        label = QLabel(HEADER)
+        label.setWordWrap(True)
+        label.setTextFormat(Qt.TextFormat.RichText)
+        return label
+
     def _files_box(self) -> QGroupBox:
         box = QGroupBox("1  Files")
         lay = QVBoxLayout(box)
