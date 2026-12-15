@@ -27,8 +27,8 @@ spot belongs to, and counts them. It does not know what your spots mean biologic
 image file
    |  io/          read the file into one standard shape: channel, height, width
    v
-DAPI channel ----> segment/nuclei.py   outline each nucleus
-phase channel ---> segment/cells.py    outline each cell (only if there is a phase image)
+DAPI channel ----> segment/nuclei.py   outline each nucleus (or use the ones you drew)
+phase channel ---> segment/cells.py    outline each cell (only if there is a phase image; or use the ones you drew)
    |
    v
 assign.py          make a map: nucleus, cytoplasm, outside
@@ -77,8 +77,8 @@ tests/                   automatic checks
 | `io/vendor.py` | Zeiss, Nikon and Leica files |
 | `segment/nuclei.py` | nucleus outlines from DAPI |
 | `segment/cells.py` | cell outlines and matching cells to nuclei |
-| `outlines.py` | saving and reading boundaries drawn by hand |
-| `draw.py` | the window for drawing boundaries |
+| `outlines.py` | saving and reading cell and nucleus boundaries drawn by hand |
+| `draw.py` | the window for drawing cell and nucleus boundaries |
 | `segment/cellpose_backend.py` | the optional Cellpose method |
 | `segment/_common.py` | small shared helpers |
 | `detect.py` | spot finding |

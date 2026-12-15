@@ -50,18 +50,21 @@ from PySide6.QtWidgets import (
 )
 
 from fociscope2d.errors import FociscopeError, ParameterError
-from fociscope2d.params import COMPARTMENTS, Params
+from fociscope2d.params import Params
 
 log = logging.getLogger(__name__)
 
-COUNT_LABELS = {"nucleus": "Nucleus", "cytoplasm": "Cytoplasm", "cell": "Whole cell", "outside": "Outside (QC)"}
+REGION_TEXT = {"cell": "The whole cell (cell boundaries on the phase picture)",
+               "nucleus": "The nucleus only (nucleus boundaries on the DAPI picture)",
+               "both": "Nucleus and cytoplasm (both boundaries)"}
+REGION_COUNT_IN = {"cell": ("cell",), "nucleus": ("nucleus",), "both": ("nucleus", "cytoplasm")}
 NUCLEUS_ONLY = "Nucleus only (no phase channel assigned)"
 FILE_FILTER = "Images (*.tif *.tiff *.czi *.lif *.nd2);;All files (*)"
 
 # parameters that have their own widget; every other leaf parameter appears under Advanced
 MAIN_FIELDS = {
     "detection.diameter_min_um", "detection.diameter_max_um", "detection.snr_min",
-    "cells.method", "nucleus.drop_border", "cells.drop_border",
+    "cells.method", "nucleus.method", "nucleus.drop_border", "cells.drop_border",
 }
 SECTIONS = ("nucleus", "cells", "detection", "output", "performance")
 TOP_ADVANCED = ("series", "axes")
@@ -153,6 +156,21 @@ class ImageView(QLabel):
         self._pix = QPixmap.fromImage(QImage(arr.data, w, h, c * w, fmt).copy())
         self._rescale()
 
+    def show_text(self, text: str) -> None:
+        """Replace the picture by a message."""
+        self._pix = None
+        self.clear()
+        self.setText(text)
+
+    def set_file(self, path: Path) -> bool:
+        """Show a picture file; False if it cannot be read."""
+        pix = QPixmap(str(path))
+        if pix.isNull():
+            return False
+        self._pix = pix
+        self._rescale()
+        return True
+
     def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt name
         super().resizeEvent(event)
         self._rescale()
@@ -176,6 +194,9 @@ class MainWindow(QMainWindow):
         self._cancel = False
         self._preview: Any = None
         self._overlay_cache: dict[str, np.ndarray] = {}
+        self._batch_pictures: dict[str, Path] = {}
+        self._input_pictures: dict[str, np.ndarray] = {}
+        self._input_cache: dict[tuple, dict[str, np.ndarray]] = {}
         self._labels: list[str] = []  # separate files: what tells the channels apart
         self._single: Any = None  # separate files with no naming pattern: the one image they make
         self._mode_chosen = False  # the user picked how the images are saved
@@ -256,7 +277,7 @@ class MainWindow(QMainWindow):
             row.addWidget(b)
         lay.addLayout(row)
         self.file_list = QListWidget()
-        self.file_list.itemSelectionChanged.connect(lambda: self._update_state() if hasattr(self, "run_btn") else None)
+        self.file_list.itemSelectionChanged.connect(self._selection_changed)
         self.file_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.file_list.setMaximumHeight(110)
         lay.addWidget(self.file_list)
@@ -315,10 +336,29 @@ class MainWindow(QMainWindow):
         self._update_state()
 
     def _count_box(self) -> QGroupBox:
-        box = QGroupBox("3  Cells and counting")
+        box = QGroupBox("3  Outlines and counting")
         lay = QVBoxLayout(box)
         self.nucleus_only_label = QLabel(NUCLEUS_ONLY)
         lay.addWidget(self.nucleus_only_label)
+        self.count_widget = QWidget()
+        count = QVBoxLayout(self.count_widget)
+        count.setContentsMargins(0, 0, 0, 0)
+        count.addWidget(QLabel("Count foci in:"))
+        self.region_radios: dict[str, QRadioButton] = {}
+        self.region_group = QButtonGroup(self)
+        for key, text in REGION_TEXT.items():
+            radio = QRadioButton(text)
+            radio.toggled.connect(self._update_state)
+            self.region_group.addButton(radio)
+            self.region_radios[key] = radio
+            count.addWidget(radio)
+        self.outside_box = QCheckBox("Also count spots outside the cells (a quality check)")
+        self.outside_box.toggled.connect(self._update_state)
+        count.addWidget(self.outside_box)
+        self.count_hint = QLabel("Choose where to count.")
+        self.count_hint.setStyleSheet("color: #b0302a;")
+        count.addWidget(self.count_hint)
+        lay.addWidget(self.count_widget)
         self.boundary_widget = QWidget()
         choose = QVBoxLayout(self.boundary_widget)
         choose.setContentsMargins(0, 0, 0, 0)
@@ -332,27 +372,43 @@ class MainWindow(QMainWindow):
             button.toggled.connect(self._update_state)
             choose.addWidget(button)
         self.draw_btn = QPushButton("Draw cell boundaries...")
-        self.draw_btn.clicked.connect(self.draw_selected)
+        self.draw_btn.clicked.connect(lambda: self.draw_selected("cells"))
         choose.addWidget(self.draw_btn)
         self.drawn_label = QLabel("")
         self.drawn_label.setWordWrap(True)
         choose.addWidget(self.drawn_label)
-        choose.addWidget(QLabel("Count foci in:"))
         lay.addWidget(self.boundary_widget)
-        self.count_widget = QWidget()
-        row = QHBoxLayout(self.count_widget)
-        row.setContentsMargins(0, 0, 0, 0)
-        self.count_boxes: dict[str, QCheckBox] = {}
-        for name in COMPARTMENTS:
-            cb = QCheckBox(COUNT_LABELS[name])
-            cb.toggled.connect(self._update_state)
-            self.count_boxes[name] = cb
-            row.addWidget(cb)
-        lay.addWidget(self.count_widget)
-        self.count_hint = QLabel("Tick at least one compartment.")
-        self.count_hint.setStyleSheet("color: #b0302a;")
-        lay.addWidget(self.count_hint)
+        self.nucleus_widget = QWidget()
+        nuc = QVBoxLayout(self.nucleus_widget)
+        nuc.setContentsMargins(0, 0, 0, 0)
+        nuc.addWidget(QLabel("How should the nucleus boundaries be found?"))
+        self.auto_nuclei = QRadioButton("Find them from the DAPI channel")
+        self.draw_nuclei = QRadioButton("I draw them myself (on the DAPI channel)")
+        self.auto_nuclei.setChecked(True)
+        self.nucleus_group = QButtonGroup(self)
+        for button in (self.auto_nuclei, self.draw_nuclei):
+            self.nucleus_group.addButton(button)
+            button.toggled.connect(self._update_state)
+            nuc.addWidget(button)
+        self.draw_nuc_btn = QPushButton("Draw nucleus boundaries...")
+        self.draw_nuc_btn.clicked.connect(lambda: self.draw_selected("nuclei"))
+        nuc.addWidget(self.draw_nuc_btn)
+        self.drawn_nuc_label = QLabel("")
+        self.drawn_nuc_label.setWordWrap(True)
+        nuc.addWidget(self.drawn_nuc_label)
+        lay.addWidget(self.nucleus_widget)
+        hint = QLabel("The program takes your images one after another when you draw, and you can skip an image. "
+                      "With the whole cell chosen, nuclei are still found from DAPI to match them to the cells.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: gray;")
+        lay.addWidget(hint)
         return box
+
+    def region(self) -> str | None:
+        """"cell", "nucleus" or "both"; "nucleus" when there is no phase channel; None if not chosen yet."""
+        if self.phase_combo.currentData() is None:
+            return "nucleus"
+        return next((k for k, r in self.region_radios.items() if r.isChecked()), None)
 
     def _params_box(self) -> QGroupBox:
         box = QGroupBox("4  Parameters")
@@ -415,6 +471,7 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(QLabel("Channel"))
         self.preview_channel = QComboBox()
+        self.preview_channel.setMinimumWidth(240)
         self.preview_channel.currentIndexChanged.connect(self._show_overlay)
         row.addWidget(self.preview_channel)
         row.addStretch(1)
@@ -466,9 +523,73 @@ class MainWindow(QMainWindow):
         else:
             self._reload_meta()
         self._update_state()
+        self._show_input()
 
     def paths(self) -> list[Path]:
         return [Path(self.file_list.item(i).text()) for i in range(self.file_list.count())]
+
+    def _selection_changed(self) -> None:
+        if hasattr(self, "run_btn"):
+            self._update_state()
+            self._show_input()
+
+    def _input_pictures_of(self, path: Path) -> dict[str, np.ndarray]:
+        """Pictures of an added file for the preview pane: all channels together, then each channel."""
+        from fociscope2d.io import read_image
+
+        series = int(self.adv_edits["series"].text() or 0)
+        axes = self.adv_edits["axes"].text().strip() or None
+        key = (str(path), series, axes)
+        if key not in self._input_cache:
+            image = read_image(path, series=series, axes=axes)
+            step = max(1, -(-max(image.data.shape[-2:]) // 1400))
+            names = list(image.channel_names)
+            planes, tints = [], []
+            for i in range(len(image.data)):
+                plane = np.asarray(image.channel(i))[::step, ::step]
+                lo, hi = np.percentile(plane, (0.5, 99.7))
+                planes.append(np.clip((plane - lo) / max(hi - lo, 1e-9), 0, 1))
+                name = (names[i] if i < len(names) else "").lower()
+                tints.append("grey" if any(w in name for w in ("phase", "brightfield", "dic", "trans")) else
+                             "blue" if any(w in name for w in ("dapi", "hoechst")) else "colour")
+            colours = iter([(1.0, 0.2, 0.15), (0.2, 1.0, 0.3), (1.0, 0.8, 0.1)])
+            tint_rgb = {"grey": (1.0, 1.0, 1.0), "blue": (0.2, 0.45, 1.0)}
+            rgbs = [np.array(tint_rgb.get(t) or next(colours, (1.0, 1.0, 1.0)), np.float32) for t in tints]
+            single = {}
+            for i, plane in enumerate(planes):
+                label = f"Channel {i + 1}" + (f": {names[i]}" if i < len(names) and names[i] else "")
+                single[label] = (np.repeat(plane[..., None], 3, axis=2) * 255).astype(np.uint8)
+            base = np.zeros((*planes[0].shape, 3), np.float32)
+            for plane, t in zip(planes, tints, strict=True):
+                if t == "grey":
+                    base += plane[..., None] * 0.55
+            for plane, rgb, t in zip(planes, rgbs, tints, strict=True):
+                if t != "grey":
+                    base += plane[..., None] * rgb
+            self._input_cache[key] = {"All channels": (np.clip(base, 0, 1) * 255).astype(np.uint8), **single}
+        return self._input_cache[key]
+
+    def _show_input(self) -> None:
+        """Show the selected (or first) added file in the preview pane, before anything is run."""
+        if not self.paths():
+            self._preview, self._batch_pictures, self._input_pictures = None, {}, {}
+            self.view.show_text("Preview shows here")
+            return
+        try:
+            pictures = self._input_pictures_of(self._selected_path())
+        except (FociscopeError, ValueError, OSError) as exc:
+            self.view.show_text(f"This file cannot be shown: {exc}")
+            return
+        self._preview, self._batch_pictures, self._input_pictures = None, {}, pictures
+        self._overlay_cache.clear()
+        self.counts.clear()
+        self.counts.setRowCount(0)
+        self.counts.setColumnCount(0)
+        self.preview_channel.blockSignals(True)
+        self.preview_channel.clear()
+        self.preview_channel.addItems(list(pictures))
+        self.preview_channel.blockSignals(False)
+        self._show_overlay()
 
     def add_paths(self, paths: list[Path]) -> None:
         """Add images to the list; the first image sets the channel choices."""
@@ -483,6 +604,8 @@ class MainWindow(QMainWindow):
         if paths:
             self._reload_meta()
         self._update_state()
+        if paths:
+            self._show_input()
 
     def _reload_meta(self) -> None:
         """Read what channels the listed files offer, keeping the choices already made."""
@@ -656,9 +779,12 @@ class MainWindow(QMainWindow):
         p.phase = None if phase is None else self._spec(phase)
         if self.separate.isChecked():
             p.channel_files = self.chosen_channels()
+        region = self.region()
         if p.phase is not None:
-            chosen = tuple(c for c, cb in self.count_boxes.items() if cb.isChecked())
-            p.count_in = chosen or None
+            chosen = REGION_COUNT_IN.get(region or "")
+            if chosen and region != "nucleus" and self.outside_box.isChecked():
+                chosen = (*chosen, "outside")
+            p.count_in = chosen
         size = self._pixel_values()
         meta_size = tuple(self.meta["pixel_um_yx"]) if self.meta and self.meta["pixel_um_yx"] else None
         if size is not None and (meta_size is None or not np.allclose(size, meta_size, rtol=1e-6)):
@@ -669,6 +795,7 @@ class MainWindow(QMainWindow):
         p.cells.method = self.cell_method.currentText()
         if p.phase is not None and self.draw_cells.isChecked():
             p.cells.method = "manual"
+        p.nucleus.method = "manual" if self.draw_nuclei.isChecked() and region in ("nucleus", "both") else "auto"
         p.nucleus.drop_border = self.drop_nuc.isChecked()
         p.cells.drop_border = self.drop_cell.isChecked()
         errors = []
@@ -687,8 +814,8 @@ class MainWindow(QMainWindow):
 
     def set_params(self, p: Params) -> None:
         """Set every widget from ``p`` (channels are matched against the loaded image)."""
-        widgets = [self.dapi_combo, self.phase_combo, self.foci_list, *self.count_boxes.values(), *self.pixel_edits,
-                                      *self.adv_edits.values()]
+        widgets = [self.dapi_combo, self.phase_combo, self.foci_list, *self.region_radios.values(), self.outside_box,
+                   *self.pixel_edits, *self.adv_edits.values()]
         for w in widgets:
             w.blockSignals(True)
         try:
@@ -705,8 +832,14 @@ class MainWindow(QMainWindow):
                 item = self.foci_list.item(k)
                 on = item.data(Qt.ItemDataRole.UserRole) in foci
                 item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
-            for name, cb in self.count_boxes.items():
-                cb.setChecked(bool(p.count_in) and name in p.count_in)
+            chosen = set(p.count_in or ())
+            region = ("both" if "cytoplasm" in chosen else "cell" if "cell" in chosen
+                      else "nucleus" if "nucleus" in chosen else None)
+            self.region_group.setExclusive(False)
+            for key, radio in self.region_radios.items():
+                radio.setChecked(key == region)
+            self.region_group.setExclusive(True)
+            self.outside_box.setChecked("outside" in chosen)
             size = p.pixel_size_um or (self.meta["pixel_um_yx"] if self.meta else None)
             for e, v in zip(self.pixel_edits, size or ("", ""), strict=True):
                 e.setText(f"{v:.6g}" if v != "" else "")
@@ -726,6 +859,7 @@ class MainWindow(QMainWindow):
             self.cell_method.setCurrentText(p.cells.method)
             if p.phase is not None:
                 self.auto_cells.setChecked(True)
+        (self.draw_nuclei if p.nucleus.method == "manual" else self.auto_nuclei).setChecked(True)
         self.drop_nuc.setChecked(p.nucleus.drop_border)
         self.drop_cell.setChecked(p.cells.drop_border)
         self._update_state()
@@ -749,10 +883,12 @@ class MainWindow(QMainWindow):
         if not any(self.foci_list.item(i).checkState() == Qt.CheckState.Checked for i in range(self.foci_list.count())):
             return False, "tick at least one foci channel"
         has_phase = self.phase_combo.currentData() is not None
-        if has_phase and not (self.auto_cells.isChecked() or self.draw_cells.isChecked()):
+        region = self.region()
+        if has_phase and region is None:
+            return False, "choose where to count the foci (box 3)"
+        needs_cells = has_phase and region in ("cell", "both")
+        if needs_cells and not (self.auto_cells.isChecked() or self.draw_cells.isChecked()):
             return False, "choose how the cell boundaries are found"
-        if self.phase_combo.currentData() is not None and not any(cb.isChecked() for cb in self.count_boxes.values()):
-            return False, "tick at least one compartment under Count in"
         if self._pixel_values() is None:
             return False, "enter the pixel size"
         if self.separate.isChecked() and not self.image_sets()[0]:
@@ -761,15 +897,25 @@ class MainWindow(QMainWindow):
 
     def _update_state(self, *_: Any) -> None:
         has_phase = self.phase_combo.currentData() is not None
+        region = self.region()
+        want_cell = has_phase and region in ("cell", "both")
+        want_nuc = region in ("nucleus", "both")
         self.count_widget.setVisible(has_phase)
-        self.boundary_widget.setVisible(has_phase)
-        drawing = has_phase and self.draw_cells.isChecked()
-        self.draw_btn.setVisible(drawing)
-        self.drawn_label.setVisible(drawing)
-        if drawing:
-            self._show_drawn()
+        self.outside_box.setVisible(has_phase and region != "nucleus")
         self.nucleus_only_label.setVisible(not has_phase)
-        self.count_hint.setVisible(has_phase and not any(cb.isChecked() for cb in self.count_boxes.values()))
+        self.count_hint.setVisible(has_phase and region is None)
+        self.boundary_widget.setVisible(want_cell)
+        self.nucleus_widget.setVisible(want_nuc)
+        drawing_cells = want_cell and self.draw_cells.isChecked()
+        drawing_nuclei = want_nuc and self.draw_nuclei.isChecked()
+        self.draw_btn.setVisible(drawing_cells)
+        self.drawn_label.setVisible(drawing_cells)
+        self.draw_nuc_btn.setVisible(drawing_nuclei)
+        self.drawn_nuc_label.setVisible(drawing_nuclei)
+        if drawing_cells:
+            self._show_drawn("cells", self.drawn_label)
+        if drawing_nuclei:
+            self._show_drawn("nuclei", self.drawn_nuc_label)
         bad_size = self._pixel_values() is None
         for e in self.pixel_edits:
             e.setStyleSheet(RED if bad_size else "")
@@ -784,6 +930,8 @@ class MainWindow(QMainWindow):
     def _checked_params(self) -> Params | None:
         try:
             p = self.params()
+            if self.region() == "nucleus":
+                p.phase = None  # the phase picture is not needed to count in nuclei
             p.validate()
             return p
         except FociscopeError as exc:
@@ -832,64 +980,134 @@ class MainWindow(QMainWindow):
         return next((s for s in sets if path in [f for _, f in s.files]), sets[0])
 
     @staticmethod
-    def _outline_file(source: Any) -> Path:
+    def _outline_file(source: Any, kind: str = "cells") -> Path:
         from fociscope2d.outlines import outline_path
 
         if isinstance(source, Path):
-            return outline_path(source.resolve().parent, source.stem)
-        return outline_path(source.folder, source.name)
+            return outline_path(source.resolve().parent, source.stem, kind)
+        return outline_path(source.folder, source.name, kind)
 
-    def _show_drawn(self) -> None:
+    def _show_drawn(self, kind: str, label: QLabel) -> None:
         source = self._source_for(self._selected_path()) if self.paths() else None
+        what = "Cell" if kind == "cells" else "Nucleus"
         if source is None:
-            self.drawn_label.setText("Choose the channels first.")
-        elif self._outline_file(source).is_file():
-            self.drawn_label.setText(f"Boundaries saved for {source.name}. Press the button to change them.")
+            label.setText("Choose the channels first.")
+        elif self._outline_file(source, kind).is_file():
+            label.setText(f"{what} boundaries saved for {source.name}. Press the button to change them.")
         else:
-            self.drawn_label.setText(f"Nothing drawn yet for {source.name}.")
+            label.setText(f"Nothing drawn yet for {source.name}.")
 
-    def draw_selected(self) -> None:
+    @staticmethod
+    def _drawn_kinds(p: Params) -> list[str]:
+        """The outlines the user draws for these settings, cells first."""
+        kinds = []
+        if p.phase is not None and p.cells.method == "manual":
+            kinds.append("cells")
+        if p.nucleus.method == "manual":
+            kinds.append("nuclei")
+        return kinds
+
+    def draw_selected(self, kind: str | None = None) -> None:
+        """Draw for all images, starting with the selected one (``kind`` None: every outline that is drawn)."""
         if not self.paths():
             return
-        source = self._source_for(self._selected_path())
-        if source is not None:
-            self.draw_boundaries(source)
-            self._update_state()
+        p = self._checked_params()
+        if p is None:
+            return
+        sources = self._sources()
+        selected = self._source_for(self._selected_path())
+        if not sources or selected is None:
+            return
+        first = next((i for i, s in enumerate(sources) if self._key(s) == self._key(selected)), 0)
+        order = sources[first:] + sources[:first]
+        kinds = [kind] if kind else self._drawn_kinds(p)
+        self._draw_session(order, kinds, only_missing=False)
+        self._update_state()
 
-    def draw_boundaries(self, source: Any) -> bool:
+    def _sources(self) -> list[Any]:
+        if not self.separate.isChecked():
+            return list(self.paths())
+        return list(self.image_sets()[0])
+
+    @staticmethod
+    def _key(source: Any) -> str:
+        return str(source) if isinstance(source, Path) else str(source.name)
+
+    @staticmethod
+    def _name(source: Any) -> str:
+        return source.name if isinstance(source, Path) else str(source.name)
+
+    def _draw_session(self, sources: list[Any], kinds: list[str], only_missing: bool) -> tuple[list[Any], bool]:
+        """Walk through the images one by one, drawing each outline that is needed.
+
+        Returns the images that can be analysed and whether the user stopped. With ``only_missing`` the
+        outlines that already exist are not shown."""
+        todo = [(s, [k for k in kinds if not (only_missing and self._outline_file(s, k).is_file())])
+                for s in sources]
+        todo = [(s, ks) for s, ks in todo if ks]
+        skipped: set[str] = set()
+        for i, (source, ks) in enumerate(todo, 1):
+            for j, kind in enumerate(ks, 1):
+                what = "cell" if kind == "cells" else "nucleus"
+                heading = f"Image {i} of {len(todo)}: {self._name(source)}"
+                if len(ks) > 1:
+                    heading += f"    (outline {j} of {len(ks)}: {what})"
+                status = self.draw_outline(source, kind, heading, skippable=len(todo) > 1)
+                if status == "stopped":
+                    self.log_view.appendPlainText("Drawing stopped.")
+                    return [], True
+                if status != "saved":
+                    skipped.add(self._key(source))
+                    self.log_view.appendPlainText(f"SKIPPED  {self._name(source)}: not drawn")
+                    break
+        if todo:
+            self.log_view.appendPlainText(f"Drawing finished: {len(todo) - len(skipped)} of {len(todo)} image(s) done.")
+        return [s for s in sources if self._key(s) not in skipped], False
+
+    def draw_boundaries(self, source: Any, kind: str = "cells") -> bool:
         """Show the drawing window for one image and save the result. False if nothing was saved."""
+        return self.draw_outline(source, kind) == "saved"
+
+    def draw_outline(self, source: Any, kind: str = "cells", heading: str = "", skippable: bool = False) -> str:
+        """Show the drawing window for one image. "saved", "skipped", "stopped" or "failed"."""
         from fociscope2d.draw import DrawDialog
         from fociscope2d.io import read_image, resolve_channel
         from fociscope2d.outlines import load_outlines, save_outlines
 
         p = self._checked_params()
         if p is None:
-            return False
+            return "failed"
         try:
             image = read_image(source, series=p.series, axes=p.axes)
             names = list(image.channel_names)
-            phase = image.channel(resolve_channel(p.phase, names, "phase"))
+            # cell outlines are drawn on the phase channel (nuclei in blue behind), nucleus outlines on DAPI
             dapi = image.channel(resolve_channel(p.dapi, names, "DAPI"))
+            if kind == "cells":
+                shown, behind = image.channel(resolve_channel(p.phase, names, "phase")), dapi
+            else:
+                shown, behind = dapi, None
         except FociscopeError as exc:
             QMessageBox.warning(self, "fociscope2d", str(exc))
-            return False
-        file = self._outline_file(source)
+            return "failed"
+        file = self._outline_file(source, kind)
         old: list = []
         if file.is_file():
             try:
-                old = load_outlines(file, phase.shape)
+                old = load_outlines(file, shown.shape, kind)
             except FociscopeError as exc:
                 self.log_view.appendPlainText(f"WARNING  {exc}")
-        dialog = DrawDialog(self, source.name, phase, dapi, old)
+        dialog = DrawDialog(self, self._name(source), shown, behind, old, kind, heading, skippable,
+                            "phase" if kind == "cells" else "DAPI")
         if not dialog.exec():
-            return False
+            return "skipped" if dialog.skipped else "stopped"
         try:
-            save_outlines(file, dialog.outlines, phase.shape)
+            save_outlines(file, dialog.outlines, shown.shape, kind)
         except OSError as exc:
             QMessageBox.warning(self, "fociscope2d", f"Cannot save the boundaries in {file.parent}: {exc}")
-            return False
-        self.log_view.appendPlainText(f"{len(dialog.outlines)} cell boundaries saved to {file}")
-        return True
+            return "failed"
+        what = "cell" if kind == "cells" else "nucleus"
+        self.log_view.appendPlainText(f"{len(dialog.outlines)} {what} boundaries saved to {file}")
+        return "saved"
 
     # ------------------------------------------------------------------ preview
     def _selected_path(self) -> Path:
@@ -904,8 +1122,10 @@ class MainWindow(QMainWindow):
         if self.separate.isChecked():
             sets, _ = self.image_sets()
             path = next((s for s in sets if path in [f for _, f in s.files]), sets[0])
-        if p.cells.method == "manual" and p.phase is not None and not self._outline_file(path).is_file():
-            if not self.draw_boundaries(path):
+        kinds = self._drawn_kinds(p)
+        if kinds:
+            _, stopped = self._draw_session([path], kinds, only_missing=True)
+            if stopped or any(not self._outline_file(path, k).is_file() for k in kinds):
                 return
             self._update_state()
         self.log_view.appendPlainText(f"Preview: {path.name}")
@@ -923,6 +1143,7 @@ class MainWindow(QMainWindow):
         self.progress.setMaximum(1)
         self.progress.setValue(1)
         self._preview = res
+        self._batch_pictures, self._input_pictures = {}, {}
         self._overlay_cache.clear()
         self.preview_channel.blockSignals(True)
         self.preview_channel.clear()
@@ -936,6 +1157,12 @@ class MainWindow(QMainWindow):
     def _show_overlay(self, *_: Any) -> None:
         res = self._preview
         ch = self.preview_channel.currentText()
+        if res is None and ch in self._batch_pictures:
+            self.view.set_file(self._batch_pictures[ch])
+            return
+        if res is None and ch in self._input_pictures:
+            self.view.set_array(self._input_pictures[ch])
+            return
         if res is None or not ch:
             return
         if ch not in self._overlay_cache:
@@ -971,17 +1198,12 @@ class MainWindow(QMainWindow):
             paths, skipped = self.image_sets()
             for key, why in skipped.items():
                 self.log_view.appendPlainText(f"SKIPPED  {Path(key).name}: {why}")
-        if p.cells.method == "manual" and p.phase is not None:
-            # ask for every image that has no boundaries yet; a cancelled one is left out
-            ready = []
-            for source in paths:
-                if self._outline_file(source).is_file() or self.draw_boundaries(source):
-                    ready.append(source)
-                else:
-                    self.log_view.appendPlainText(f"SKIPPED  {source.name}: no boundaries drawn")
-            if not ready:
+        kinds = self._drawn_kinds(p)
+        if kinds:
+            # ask for every image that lacks an outline; an image left undrawn is left out
+            paths, stopped = self._draw_session(paths, kinds, only_missing=True)
+            if stopped or not paths:
                 return
-            paths = ready
             self._update_state()
         self.progress.setMaximum(len(paths))
         self.progress.setValue(0)
@@ -993,9 +1215,30 @@ class MainWindow(QMainWindow):
 
         self._start(job, self._batch_done)
 
+    def _show_batch_picture(self, res: Any) -> None:
+        """After a batch, show the check picture and counts of the first image that was analysed."""
+        if res.summary.empty:
+            return
+        first = str(res.summary.image.iloc[0])
+        found = sorted(Path(res.run_dir).rglob("overlay_*.png"))
+        folder = next((f.parent for f in found if f.parent.name == first), None)
+        if folder is None:
+            return
+        self._preview, self._input_pictures = None, {}
+        self._overlay_cache.clear()
+        self._batch_pictures = {f.stem[len("overlay_"):]: f for f in sorted(folder.glob("overlay_*.png"))}
+        self.preview_channel.blockSignals(True)
+        self.preview_channel.clear()
+        self.preview_channel.addItems(list(self._batch_pictures))
+        self.preview_channel.blockSignals(False)
+        self._fill_counts(res.summary[res.summary.image == first])
+        self._show_overlay()
+        self.log_view.appendPlainText(f"Showing {first} in the preview; the other images are in the results folder.")
+
     def _batch_done(self, res: Any) -> None:
         n = 0 if res.summary.empty else res.summary.image.nunique()
         self.log_view.appendPlainText(f"{n} image(s) analysed, results in {res.run_dir}")
+        self._show_batch_picture(res)
         for path, msg in res.failed.items():
             self.log_view.appendPlainText(f"FAILED  {Path(path).name}: {msg}")
 

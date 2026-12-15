@@ -32,6 +32,7 @@ from fociscope2d.outlines import labels_from_outlines, load_outlines, outline_pa
 from fociscope2d.params import Params
 from fociscope2d.segment import CellsResult, NucleiResult, segment_cells, segment_nuclei
 from fociscope2d.segment.cells import drawn_cells
+from fociscope2d.segment.nuclei import drawn_nuclei
 
 log = logging.getLogger(__name__)
 
@@ -93,10 +94,14 @@ def analyze_image(image: str | Path | ImageData | ChannelSet, params: Params) ->
     nucleus_params = dataclasses.replace(params.nucleus, drop_border=False)
     dapi = data.channel(dapi_i)
     # nuclei at the edge are kept here (they seed the cells); the border rule is applied at counting
-    nuclei = segment_nuclei(dapi, pixel, nucleus_params)
+    if params.nucleus.method == "manual":
+        nuclei = drawn_nuclei(_drawn_labels(data, name, dapi.shape, "nuclei"), pixel)
+        notes += nuclei.notes
+    else:
+        nuclei = segment_nuclei(dapi, pixel, nucleus_params)
     cells = None
     if phase_i is not None and params.cells.method == "manual":
-        cells = drawn_cells(_drawn_labels(data, name, dapi.shape), nuclei.labels, pixel[1], params.cells)
+        cells = drawn_cells(_drawn_labels(data, name, dapi.shape, "cells"), nuclei.labels, pixel[1], params.cells)
         notes += cells.notes
         warns += cells.warnings
     elif phase_i is not None:
@@ -145,15 +150,16 @@ def analyze_image(image: str | Path | ImageData | ChannelSet, params: Params) ->
                        nuclei=nuclei, cells_result=cells)
 
 
-def _drawn_labels(data: ImageData, name: str, shape: tuple[int, int]) -> np.ndarray:
-    """The hand-drawn cells of one image, from the file saved next to it."""
-    path = outline_path(Path(data.path).parent, name) if data.path else None
+def _drawn_labels(data: ImageData, name: str, shape: tuple[int, int], kind: str = "cells") -> np.ndarray:
+    """The hand-drawn cells or nuclei of one image, from the file saved next to it."""
+    path = outline_path(Path(data.path).parent, name, kind) if data.path else None
+    what = "cell" if kind == "cells" else "nucleus"
     if path is None or not path.is_file():
-        raise ParameterError(f"No cell boundaries drawn for {name}. Draw them in the window "
-                             "(Draw cell boundaries), or choose to find them automatically.")
-    labels = labels_from_outlines(load_outlines(path, shape), shape)
+        raise ParameterError(f"No {what} boundaries drawn for {name}. Draw them in the window "
+                             f"(Draw {what} boundaries), or choose to find them automatically.")
+    labels = labels_from_outlines(load_outlines(path, shape, kind), shape)
     if not labels.any():
-        raise ParameterError(f"{path.name} holds no cell boundary.")
+        raise ParameterError(f"{path.name} holds no {what} boundary.")
     return labels
 
 

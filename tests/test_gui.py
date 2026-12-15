@@ -59,7 +59,7 @@ def test_window_builds_and_reads_channels(win):
 
 
 def test_widgets_params_round_trip(win):
-    p = Params(dapi="DAPI", foci=["FOCI"], phase="PHASE", count_in=("cytoplasm", "outside"),
+    p = Params(dapi="DAPI", foci=["FOCI"], phase="PHASE", count_in=("nucleus", "cytoplasm", "outside"),
                pixel_size_um=(0.2, 0.2))
     p.detection.snr_min = 3.25
     p.detection.diameter_max_um = 0.9
@@ -90,8 +90,9 @@ def test_count_in_shown_only_with_phase_and_required(win):
     win.phase_combo.setCurrentIndex(win.phase_combo.findText("Channel 3: PHASE"))
     assert win.count_widget.isVisibleTo(win) and not win.nucleus_only_label.isVisibleTo(win)
     assert not win.preview_btn.isEnabled() and not win.run_btn.isEnabled()
-    assert not any(cb.isChecked() for cb in win.count_boxes.values())  # nothing chosen for the user
-    win.count_boxes["cell"].setChecked(True)
+    assert not any(r.isChecked() for r in win.region_radios.values())  # nothing chosen for the user
+    assert not win.preview_btn.isEnabled() and "where to count" in win.ready()[1]
+    win.region_radios["cell"].setChecked(True)
     assert not win.preview_btn.isEnabled()  # how to find the boundaries is still open
     win.auto_cells.setChecked(True)
     assert win.preview_btn.isEnabled() and win.run_btn.isEnabled()
@@ -227,8 +228,7 @@ def test_choosing_how_boundaries_are_found(win, app, monkeypatch, tmp_path):
     win.dapi_combo.setCurrentIndex(0)
     tick_foci(win, "FOCI")
     win.phase_combo.setCurrentIndex(win.phase_combo.findText("Channel 3: PHASE"))
-    for name in ("nucleus", "cytoplasm"):
-        win.count_boxes[name].setChecked(True)
+    win.region_radios["both"].setChecked(True)
     assert not win.auto_cells.isChecked() and not win.draw_cells.isChecked()
     assert not win.preview_btn.isEnabled() and "boundaries" in win.preview_btn.toolTip()
     win.auto_cells.setChecked(True)
@@ -242,8 +242,69 @@ def test_choosing_how_boundaries_are_found(win, app, monkeypatch, tmp_path):
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(DrawDialog, "exec", draw)
-    win.draw_selected()
-    assert "Boundaries saved" in win.drawn_label.text()
+    win.draw_selected("cells")
+    assert "boundaries saved" in win.drawn_label.text()
     file = win._outline_file(win.paths()[0])
     assert file.is_file()
     file.unlink()
+
+
+def test_nucleus_outlines_can_be_drawn_for_each_choice(win, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+
+    from fociscope2d.draw import DrawDialog
+
+    win.dapi_combo.setCurrentIndex(0)
+    tick_foci(win, "FOCI")
+    win.phase_combo.setCurrentIndex(win.phase_combo.findText("Channel 3: PHASE"))
+    win.region_radios["both"].setChecked(True)
+    win.auto_cells.setChecked(True)
+    assert win.nucleus_widget.isVisibleTo(win) and win.boundary_widget.isVisibleTo(win)
+    assert win.params().nucleus.method == "auto" and not win.draw_nuc_btn.isVisibleTo(win)
+    win.draw_nuclei.setChecked(True)
+    p = win.params()
+    assert p.nucleus.method == "manual" and p.count_in == ("nucleus", "cytoplasm")
+    assert win.draw_nuc_btn.isVisibleTo(win) and "Nothing drawn yet" in win.drawn_nuc_label.text()
+    win.region_radios["cell"].setChecked(True)  # the whole cell: nuclei are found from DAPI
+    assert win.params().nucleus.method == "auto" and not win.nucleus_widget.isVisibleTo(win)
+    win.region_radios["nucleus"].setChecked(True)  # nucleus only: no cell outlines needed
+    assert win.nucleus_widget.isVisibleTo(win) and not win.boundary_widget.isVisibleTo(win)
+    assert win.params().count_in == ("nucleus",) and win._checked_params().phase is None
+
+    win.region_radios["both"].setChecked(True)
+    win.draw_cells.setChecked(True)
+    seen = []
+
+    def draw(dialog):
+        seen.append(dialog.kind)
+        dialog.canvas.outlines = [[(10, 10), (100, 10), (100, 100)]]
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(DrawDialog, "exec", draw)
+    win.draw_selected()
+    assert seen == ["cells", "nuclei"]
+    for kind in ("cells", "nuclei"):
+        win._outline_file(win.paths()[0], kind).unlink()
+
+
+def test_batch_shows_the_first_image_in_the_preview(win, tmp_path):
+    from fociscope2d.pipeline import analyze_batch
+
+    win.dapi_combo.setCurrentIndex(0)
+    tick_foci(win, "FOCI")
+    res = analyze_batch(win.paths(), win.params(), tmp_path)
+    win._batch_done(res)
+    assert not win.view.pixmap().isNull() and win.preview_channel.count() >= 1
+    assert win.counts.columnCount() == win.preview_channel.count() and win._preview is None
+    assert "Showing" in win.log_view.toPlainText()
+
+
+def test_added_file_is_shown_before_anything_is_run(win):
+    assert not win.view.pixmap().isNull()  # the fixture added one file
+    labels = [win.preview_channel.itemText(i) for i in range(win.preview_channel.count())]
+    assert labels[0] == "All channels" and len(labels) == 4  # all together, then the three channels
+    win.preview_channel.setCurrentIndex(2)
+    assert not win.view.pixmap().isNull() and win._preview is None
+    win.file_list.selectAll()
+    win._remove_selected()
+    assert win.view.text() == "Preview shows here"

@@ -1,4 +1,4 @@
-"""The window for drawing cell boundaries on a phase image."""
+"""The window for drawing cell boundaries on a phase image and nucleus boundaries on a DAPI image."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButt
 
 from fociscope2d.outlines import Outline
 
-HELP = ("<b>Draw around each cell you want counted.</b><br>"
-        "Either hold the mouse button and trace around the cell, then let go;<br>"
+HELP = ("<b>Draw around each {thing} you want counted.</b><br>"
+        "Either hold the mouse button and trace around the {thing}, then let go;<br>"
         "or click point by point and finish by clicking the first point again (or press Return).<br>"
-        "Backspace takes back the last point or cell. Only the cells you draw are counted.")
+        "Backspace takes back the last point or outline. Only what you draw is used.")
 
 _CLOSE_PX = 10      # clicking this near the first point closes the cell (screen pixels)
 _TRACE_PX = 60      # a press-drag-release longer than this is a whole traced cell
@@ -158,29 +158,40 @@ class DrawCanvas(QWidget):
 
 
 class DrawDialog(QDialog):
-    """Draw the cells of one image. ``outlines`` holds the result after Save."""
+    """Draw the cells or the nuclei of one image. ``outlines`` holds the result after Save."""
 
     def __init__(self, parent: QWidget | None, name: str, phase: np.ndarray, dapi: np.ndarray | None,
-                 outlines: list[Outline]) -> None:
+                 outlines: list[Outline], kind: str = "cells", heading: str = "", skippable: bool = False,
+                 shown: str = "phase") -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"Draw cell boundaries: {name}")
+        thing = "cell" if kind == "cells" else "nucleus"
+        self.kind = kind
+        self.skipped = False
+        self.setWindowTitle(f"Draw {thing} boundaries: {name}")
         self.resize(1200, 900)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(HELP))
+        if heading:
+            title = QLabel(heading)
+            title.setStyleSheet("font-size: 16px; font-weight: bold; color: #1a5fb4;")
+            layout.addWidget(title)
+        layout.addWidget(QLabel(HELP.format(thing=thing) + f"<br><i>Showing the {shown} channel only.</i>"))
         self.canvas = DrawCanvas(phase, dapi, outlines)
         layout.addWidget(self.canvas, 1)
         row = QHBoxLayout()
         nuclei = QCheckBox("Show nuclei in blue")
         nuclei.setChecked(self.canvas.show_nuclei)
-        nuclei.setEnabled(dapi is not None)
+        nuclei.setVisible(dapi is not None)
         nuclei.toggled.connect(self._toggle_nuclei)
         self.count_label = QLabel()
         row.addWidget(nuclei)
         row.addWidget(self.count_label)
         row.addStretch()
         self.buttons = {}
-        for text, slot in (("Undo", self.canvas.undo), ("Clear all", self.canvas.clear), ("Cancel", self.reject),
-                           ("Save boundaries", self.accept)):
+        actions = [("Undo", self.canvas.undo), ("Clear all", self.canvas.clear)]
+        if skippable:
+            actions.append(("Skip this image", self._skip))
+        actions += [("Stop drawing" if skippable else "Cancel", self.reject), ("Save boundaries", self.accept)]
+        for text, slot in actions:
             button = QPushButton(text)
             button.setAutoDefault(False)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -192,6 +203,10 @@ class DrawDialog(QDialog):
         self._refresh()
         self.canvas.setFocus()
 
+    def _skip(self) -> None:
+        self.skipped = True
+        self.reject()
+
     @property
     def outlines(self) -> list[Outline]:
         return self.canvas.outlines
@@ -202,7 +217,8 @@ class DrawDialog(QDialog):
 
     def _refresh(self) -> None:
         n = len(self.canvas.outlines)
-        self.count_label.setText(f"{n} cell{'' if n == 1 else 's'} drawn")
+        words = ("cell", "cells") if self.kind == "cells" else ("nucleus", "nuclei")
+        self.count_label.setText(f"{n} {words[n != 1]} drawn")
         self.buttons["Save boundaries"].setEnabled(n > 0 or len(self.canvas.current) >= 3)
 
     def accept(self) -> None:

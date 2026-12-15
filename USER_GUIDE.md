@@ -46,7 +46,8 @@ You only do this once.
 
 In the program window, work from top to bottom.
 
-1. **Files.** Press **Add folder...** and choose the folder with your images. To practise, choose the
+1. **Files.** Press **Add folder...** and choose the folder with your images. The picture on the right shows the
+   file you click in the list; the Channel box switches between all colours together and each colour alone. To practise, choose the
    `sample_data` folder that came with the download. Choose an output folder for the results.
 2. **Channels.** The program looks at your files and picks the answer to **How are your images saved?**
    Check that it is right.
@@ -58,7 +59,8 @@ In the program window, work from top to bottom.
    For the practice images: Nuclei is `Channel 1: DAPI`, and tick `Channel 2: DsRed`.
 3. Press **Preview selected image** and look at the picture. Nuclei are outlined in blue and counted spots
    are circled. If it looks wrong, do not trust the numbers.
-4. Press **Run batch**. All the images are counted.
+4. Press **Run batch**. All the images are counted. When it finishes, the picture on the right shows the first
+   image; the others are in the results folder.
 
 For the practice images you should see about 1254 foci in 22 nuclei for Test1, and 851 foci in 51 nuclei
 for Test2.
@@ -76,19 +78,36 @@ image the same name apart from the ending:
 
 Names made by Fiji's Split Channels (`C1-cell1.tif`, `C2-cell1.tif`) also work.
 
-### If you have a phase picture: nucleus and cytoplasm
+### If you have a phase picture: cell and nucleus
 
-Choose the phase picture under **Phase**. In box 3, choose how the cell boundaries are found:
+To practise, add the file `Test1.ome.tif` from `sample_data` on its own, and choose `Phase` under **Phase**. That
+phase picture is synthetic; the README says how it was made.
 
-- **Find them automatically**: quickest, but check the picture, because it is often wrong on real phase
-  images.
-- **I draw them myself**: press **Draw cell boundaries...**. In the window that opens, hold the mouse button
-  and draw around one cell, then let go. Or click point by point around it and click your first point again.
-  Do this for every cell you want counted, then press **Save boundaries**. **Undo** takes back a mistake.
+Choose the phase picture under **Phase**. Box 3 then asks where to count the foci. Choose one:
 
-Tick **Nucleus** and **Cytoplasm** under **Count foci in**, then press **Preview selected image** or **Run
-batch**. Only the cells you drew are counted. Your drawings are saved next to the image (a file ending in
-`_cells.json`), so you draw each image only once.
+- **The whole cell**: the nucleus and the cytoplasm together.
+- **The nucleus only**: the phase picture is not used.
+- **Nucleus and cytoplasm**: counted separately.
+
+Then choose how each boundary is found:
+
+- **Find them automatically**: quickest. For cells, check the picture, because it is often wrong on real
+  phase images.
+- **I draw them myself**: press **Draw cell boundaries...** for the cells, or **Draw nucleus boundaries...** for
+  the nuclei. In the window that opens, hold the mouse button and draw around one outline, then let go. Or click
+  point by point around it and click your first point again. Do this for every cell or nucleus you want
+  counted, then press **Save boundaries**. **Undo** takes back a mistake.
+
+![The window with drawn cell and nucleus boundaries](docs/screenshots/main_window.png)
+
+![Drawing a cell](docs/screenshots/draw_cells.png)
+
+With several images, the program shows them one after another ("Image 2 of 5") and you can press **Skip this
+image**. If you chose both cell and nucleus drawing, each image opens twice: the cell on the phase picture, then
+the nucleus on the DAPI picture.
+
+Then press **Preview selected image** or **Run batch**. Only the cells you drew are counted. Your drawings are
+saved next to the image (files ending in `_cells.json` and `_nuclei.json`), so you draw each image only once.
 
 ## Your results
 

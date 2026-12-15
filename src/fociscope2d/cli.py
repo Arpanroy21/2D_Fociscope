@@ -52,6 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--params", type=Path, help="start from a saved params.json (exact rerun)")
     run.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                      help="set any parameter, e.g. --set detection.snr_min=3 (repeatable)")
+    run.add_argument("--nucleus-method", choices=["auto", "manual"],
+                     help="manual uses the nucleus boundaries drawn in the window (<image>_nuclei.json)")
     run.add_argument("--cell-method", choices=["classical", "cellpose", "manual"],
                      help="manual uses the boundaries drawn in the window (<image>_cells.json)")
     run.add_argument("--keep-border-nuclei", action="store_true", help="count nuclei touching the image edge")
@@ -146,6 +148,8 @@ def params_from_args(args: argparse.Namespace) -> Params:
         p.count_in = parse_count_in(",".join(args.count_in))
     if args.pixel_size:
         p.pixel_size_um = tuple(args.pixel_size)
+    if args.nucleus_method:
+        p.nucleus.method = args.nucleus_method
     if args.cell_method:
         p.cells.method = args.cell_method
     if args.keep_border_nuclei:

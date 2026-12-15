@@ -20,6 +20,12 @@ one file.
 
 ## Drawing cell boundaries
 
-With a phase channel chosen, select **I draw them myself**, pick Nucleus and Cytoplasm, and press Preview.
-The drawing window should open. Draw two or three cells, save, and check that only those cells are counted
-and that spots inside a nucleus are circles and spots in the cytoplasm are squares.
+Add `sample_data/Test1.ome.tif` alone and choose its `Phase` channel (synthetic). In box 3 choose **Nucleus and
+cytoplasm**, select **I draw them myself** for the cells and press Preview. The drawing window should open on
+the phase picture. Draw two or three cells, save, and check that only those cells are counted and that spots
+inside a nucleus are circles and spots in the cytoplasm are squares.
+
+Then also select **I draw them myself** for the nuclei and press Preview on a new image: the cell window opens
+first, then the nucleus window on the DAPI picture. Check that the nuclei you drew are the ones counted, that
+**Skip this image** appears when more than one image needs drawing, and that **The nucleus only** hides the
+cell choices.

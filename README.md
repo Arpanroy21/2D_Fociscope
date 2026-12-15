@@ -19,7 +19,7 @@ It can be wrong. Look at the check pictures before you use the numbers.
 - [Your own images](#your-own-images)
 - [One file per channel](#one-file-per-channel)
 - [Command line](#command-line)
-- [Counting in the cytoplasm](#counting-in-the-cytoplasm)
+- [Counting in the cell and nucleus](#counting-in-the-cell-and-nucleus)
 - [What you get](#what-you-get)
 - [Settings](#settings)
 - [How it works](#how-it-works)
@@ -79,15 +79,22 @@ Switch the environment on again each time you open a new terminal.
 
 ## Try the example images
 
-`sample_data/` holds `Test1.ome.tif` and `Test2.ome.tif`. Each has two channels, `DAPI` and `DsRed`, at
-about 0.11 um per pixel.
+`sample_data/` holds `Test1.ome.tif` and `Test2.ome.tif`, at about 0.11 um per pixel. `Test2` has two channels,
+`DAPI` and `DsRed`. `Test1` has a third channel, `Phase`, so you can try cell outlines. That phase picture is
+synthetic: it was drawn by a program around the real nuclei and foci of `Test1`, because no phase picture of this
+field exists. It is good for practising the drawing and the cytoplasm counts, not for judging cell outlining on
+real phase images.
 
 In the window (`fociscope2d gui`, or the Mac launcher):
 
 1. Press **Add folder...** and choose `sample_data`.
-2. Under Channels, set DAPI to `0 DAPI` and tick `1 DsRed` under Foci. Leave Phase as `none`.
+2. Under Channels, set DAPI to `DAPI` and tick `DsRed` under Foci. Leave Phase as `none`.
 3. Choose an output folder.
 4. Press **Preview selected image**, look at the picture, then press **Run batch**.
+
+To try the cell outlines, add `Test1.ome.tif` on its own (the folder would also include `Test2`, which has no
+phase channel) and set Phase to `Phase`. In box 3, choose where to count, and whether each outline is found or
+drawn. See [Counting in the cell and nucleus](#counting-in-the-cell-and-nucleus).
 
 Or in the terminal, from the downloaded folder:
 
@@ -95,7 +102,7 @@ Or in the terminal, from the downloaded folder:
 fociscope2d run sample_data --dapi DAPI --foci DsRed --out results
 ```
 
-With the default settings you should get about these numbers. Edge nuclei are left out.
+With the default settings and no phase channel you should get about these numbers. Edge nuclei are left out.
 
 | Image | Nuclei | Foci in nuclei | Mean per nucleus |
 |---|---|---|---|
@@ -187,28 +194,53 @@ print(result.summary)
 fociscope2d.write_outputs(result, "results")
 ```
 
-## Counting in the cytoplasm
+## Counting in the cell and nucleus
 
-This needs a third channel with a phase-contrast (or brightfield) picture of the same field, which marks
-where each cell ends. Choose it under **Phase**. The window then asks **How should the cell boundaries be
-found?** and you pick one:
+![How 2D_Fociscope counts foci](docs/counting_methods_schematic.png)
 
-- **Find them automatically.** The program outlines the cells.
-- **I draw them myself.** Press **Draw cell boundaries...**, or just press Preview or Run batch and the
-  drawing window opens for each image that has none yet. Trace around a cell while holding the mouse button,
-  or click point by point and click the first point again. Nuclei are shown in blue to help. Press **Save
-  boundaries**.
+With only a DAPI channel, foci are counted in the nuclei. A third channel with a phase-contrast (or
+brightfield) picture of the same field marks where each cell ends; choose it under **Phase**. Box 3 then asks
+two things.
 
-With drawn boundaries only the cells you draw are counted, including any at the image edge. Nuclei outside
-them are greyed and left out. The boundaries are saved next to the image as `<image>_cells.json` and reused;
-press the button again to change them.
+**Where to count.** Choose one. The program does not choose for you.
 
-Then tick where to count: Nucleus, Cytoplasm, Whole cell. On the command line, `--cell-method manual` uses
-the saved boundaries:
+- **The whole cell.** Foci in the nucleus and the cytoplasm together. Needs cell boundaries.
+- **The nucleus only.** Needs nucleus boundaries; the phase picture is not used.
+- **Nucleus and cytoplasm.** Counts separately in the nucleus and in the rest of the cell. Needs both.
+
+A tick box adds a count of foci outside every cell, as a quality check.
+
+**How each boundary is made.** For the cell and for the nucleus, choose to find it automatically or to draw it:
+
+- **Cell, automatic.** The program outlines the cells from the phase picture.
+- **Cell, drawn.** Press **Draw cell boundaries...**. The cells are drawn on the phase picture, with the nuclei
+  shown in blue behind them.
+- **Nucleus, automatic.** The nuclei are found from the DAPI channel. This is the usual choice.
+- **Nucleus, drawn.** Press **Draw nucleus boundaries...**. The nuclei are drawn on the DAPI picture.
+
+Trace around an outline while holding the mouse button, or click point by point and click the first point
+again. Backspace takes back a mistake. When several images need drawing, the window takes them one after
+another, shows which image of how many, and has a **Skip this image** button. Press Preview or Run batch
+and the drawing windows open for each image that has no outline yet. For the whole cell, nuclei are still
+found from DAPI, to match them to the cells.
+
+With drawn cells only the cells you draw are counted, including any at the image edge. Nuclei outside them are
+greyed and left out. The boundaries are saved next to the image as `<image>_cells.json` and
+`<image>_nuclei.json` and reused; press the button again to change them.
+
+On the command line, `--cell-method manual` and `--nucleus-method manual` use the saved boundaries, and
+`--count-in` takes any combination of `nucleus`, `cytoplasm`, `cell` and `outside`. The window offers the three
+choices above, so a settings file that counts in the cytoplasm alone shows as "nucleus and cytoplasm".
 
 ```bash
 fociscope2d run cells.ome.tif --dapi DAPI --foci FOCI --phase PHASE --count-in all --out results
 ```
+
+![The window with drawn cell and nucleus boundaries](docs/screenshots/main_window.png)
+
+![Drawing a cell](docs/screenshots/draw_cells.png)
+
+![Drawing a nucleus](docs/screenshots/draw_nuclei.png)
 
 The built-in (`classical`) outlining is often wrong on real phase images. Check `phase_cells.png`. The
 `cellpose` method, chosen with `--cell-method cellpose`, is the alternative.

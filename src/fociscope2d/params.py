@@ -25,6 +25,9 @@ ChannelSpec = int | str
 class NucleusParams:
     """Nucleus segmentation on the DAPI channel."""
 
+    method: str = "auto"
+    """``auto`` (found from the DAPI channel) or ``manual`` (boundaries drawn by hand, read from
+    ``<image>_nuclei.json`` next to the image)."""
     smooth_um: float = 1.0
     """Gaussian sigma applied before thresholding."""
     threshold: str = "local"
@@ -191,6 +194,7 @@ class Params:
             raise ParameterError(
                 "count_in is required when a phase channel is set (CLI: --count-in; choose from "
                 "nucleus, cytoplasm, cell, all, outside). fociscope2d does not pick compartments for you.")
+        _choice("nucleus.method", self.nucleus.method, ("auto", "manual"))
         _choice("nucleus.threshold", self.nucleus.threshold, ("otsu", "local"))
         _choice("cells.method", self.cells.method, ("classical", "cellpose", "manual"))
         _choice("cells.multinucleated", self.cells.multinucleated, ("flag", "split"))

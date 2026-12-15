@@ -59,6 +59,14 @@ def segment_nuclei(dapi: np.ndarray, pixel: tuple[float, float],
     return NucleiResult(labels=labels, table=table, n_dropped_edge=len(dropped), notes=notes)
 
 
+def drawn_nuclei(drawn: np.ndarray, pixel: tuple[float, float]) -> NucleiResult:
+    """Nuclei from boundaries drawn by hand: (Y, X) labels, measured like found nuclei."""
+    labels = relabel(np.asarray(drawn, dtype=np.int32))
+    table = _measure(labels, pixel, edge_labels(labels))
+    log.info("nuclei: %d drawn by hand", len(table))
+    return NucleiResult(labels=labels, table=table, notes=[f"{len(table)} nuclei drawn by hand; only these are used"])
+
+
 def _threshold(img: np.ndarray, p: NucleusParams, pixel: tuple[float, float]) -> np.ndarray:
     otsu = filters.threshold_otsu(img)
     if p.threshold == "local":
